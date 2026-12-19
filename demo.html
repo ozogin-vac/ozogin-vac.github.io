@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Демо ESP — проекция мира на экран</title>
+<style>
+  :root{--bg:#07090c;--line:#1b2430;--txt:#e6edf5;--dim:#8b9bad;--acc:#4ade80;--acc2:#22d3ee}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);
+    font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+  #app{position:fixed;inset:0}
+  canvas{display:block;width:100%;height:100%;touch-action:none}
+  .top{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;gap:10px;padding:12px 14px;
+    background:linear-gradient(180deg,rgba(7,9,12,.92),rgba(7,9,12,0));z-index:2}
+  .top a{color:var(--acc2);text-decoration:none;font-size:13.5px;white-space:nowrap}
+  .top .t{font-weight:600;font-size:14px}
+  .top .t small{display:block;color:var(--dim);font-weight:400;font-size:12px}
+  .panel{position:absolute;left:12px;bottom:12px;z-index:2;display:flex;flex-wrap:wrap;gap:8px;max-width:calc(100% - 24px)}
+  .chip{border:1px solid var(--line);background:rgba(12,16,21,.88);color:var(--dim);border-radius:999px;
+    padding:8px 12px;font-size:12.5px;cursor:pointer;user-select:none}
+  .chip.on{color:#06121a;background:linear-gradient(90deg,var(--acc),var(--acc2));border-color:transparent;font-weight:600}
+  .hint{position:absolute;right:12px;bottom:12px;z-index:2;color:var(--dim);font-size:11.5px;text-align:right;max-width:44%}
+  .hint b{color:var(--txt);font-weight:500}
+  @media(max-width:520px){.hint{display:none}}
+</style>
+</head>
+<body>
+<div id="app">
+  <canvas id="c"></canvas>
+  <div class="top">
+    <a href="index.html">← на сайт</a>
+    <div class="t">Демо ESP <small>view matrix → world-to-screen → кости</small></div>
+  </div>
+  <div class="panel" id="panel"></div>
+  <div class="hint"><b>Крути мышью или пальцем</b> — камера. Это та же математика, что в оверлее: матрица вида, проекция, кости.</div>
+</div>
+<script>
+(function(){
+  "use strict";
+  var cvs = document.getElementById("c");
+  var ctx = cvs.getContext("2d");
+  var W = 0, H = 0, DPR = 1;
+
+  var opts = { boxes:true, bones:true, hp:true, dist:true, fov:true, grid:true };
+
+  // camera
+  var cam = { x:0, y:1.7, z:0, yaw:0.2, pitch:-0.04 };
+
+  // fake scene: entities walk around a square
+  function rnd(a,b){ return a + Math.random()*(b-a); }
+  var ents = [];
+  function makeEnt(i){
+    var a = rnd(0, Math.PI*2), r = rnd(6, 26);
+    return {
+      x: Math.cos(a)*r, z: Math.sin(a)*r, vyaw: rnd(0, Math.PI*2),
+      hp: Math.round(rnd(35,100)), team: i%2, speed: rnd(.25,.7),
+      phase: rnd(0, 10), moving: Math.random() < .75
+    };
+  }
+  for (var i=0;i<7;i++) ents.push(makeEnt(i));
+
+  function resize(){
+    DPR = Math.min(2, window.devicePixelRatio || 1);
+    W = cvs.clientWidth; H = cvs.clientHeight;
+    cvs.width = Math.round(W*DPR); cvs.height = Math.round(H*DPR);
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+  }
+  window.addEventListener("resize", resize);
+
+  // ---- math: camera basis + projection ----
+  function basis(){
+    var cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+    var cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+    // forward (yaw around Y, pitch up/down)
+    var f = { x: sy*cp, y: sp, z: -cy*cp };
+    // right = normalize(cross(f, up))
+    var r = { x: cy, y: 0, z: sy };
+    // up = cross(r, f)
+    var u = {
+      x: r.y*f.z - r.z*f.y,
+      y: r.z*f.x - r.x*f.z,
+      z: r.x*f.y - r.y*f.x
+    };
+    return { f:f, r:r, u:u };
+  }
+
+  var FOV_Y = 60 * Math.PI/180;
+  function focal(){ return (H*0.5) / Math.tan(FOV_Y*0.5); }
+
+  // world -> screen. returns null when behind camera
+  function w2s(p, b){
+    var dx = p.x - cam.x, dy = p.y - cam.y, dz = p.z - cam.z;
+    var xv = dx*b.r.x + dy*b.r.y + dz*b.r.z;
+    var yv = dx*b.u.x + dy*b.u.y + dz*b.u.z;
+    var zv = dx*b.f.x + dy*b.f.y + dz*b.f.z;
+    if (zv < 0.12) return null;
+    var f = focal();
+    return { x: W*0.5 + (xv/zv)*f, y: H*0.5 - (yv/zv)*f, z: zv };
+  }
+
+  function worldPoint(e, lx, ly, lz){
+    // local offset rotated by entity yaw
+    var c = Math.cos(e.vyaw), s = Math.sin(e.vyaw);
+    return { x: e.x + lx*c - lz*s, y: ly, z: e.z + lx*s + lz*c };
+  }
+
+  // skeleton in local coords (y up, feet at 0)
+  var BONES = {
+    head:[0,1.72,0], neck:[0,1.55,0], chest:[0,1.38,0], pelvis:[0,0.95,0],
+    lshoulder:[-0.20,1.48,0], rshoulder:[0.20,1.48,0],
+    lelbow:[-0.30,1.16,0], relbow:[0.30,1.16,0],
+    lhand:[-0.34,0.88,0.04], rhand:[0.34,0.88,0.04],
+    lhip:[-0.12,0.92,0], rhip:[0.12,0.92,0],
+    lknee:[-0.14,0.50,0], rknee:[0.14,0.50,0],
+    lfoot:[-0.15,0.05,0.06], rfoot:[0.15,0.05,0.06]
+  };
+  var LINKS = [
+    ["head","neck"],["neck","chest"],["chest","pelvis"],
+    ["neck","lshoulder"],["neck","rshoulder"],
+    ["lshoulder","lelbow"],["lelbow","lhand"],
+    ["rshoulder","relbow"],["relbow","rhand"],
+    ["pelvis","lhip"],["pelvis","rhip"],
+    ["lhip","lknee"],["lknee","lfoot"],
+    ["rhip","rknee"],["rknee","rfoot"]
+  ];
+
+  function drawGrid(b){
+    ctx.save();
+    ctx.strokeStyle = "rgba(34,211,238,.10)";
+    ctx.lineWidth = 1;
+    for (var g=-40; g<=40; g+=4){
+      var a = w2s({x:g,y:0,z:-40}, b), z = w2s({x:g,y:0,z:40}, b);
+      if (a && z){ ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(z.x,z.y); ctx.stroke(); }
+      var c = w2s({x:-40,y:0,z:g}, b), d = w2s({x:40,y:0,z:g}, b);
+      if (c && d){ ctx.beginPath(); ctx.moveTo(c.x,c.y); ctx.lineTo(d.x,d.y); ctx.stroke(); }
+    }
+    ctx.restore();
+  }
+
+  function dist(e){
+    var dx = e.x-cam.x, dz = e.z-cam.z;
+    return Math.sqrt(dx*dx+dz*dz);
+  }
+
+  function drawEnt(e, b){
+    var feet = w2s(worldPoint(e,0,0,0), b);
+    var head = w2s(worldPoint(e,0,1.8,0), b);
+    if (!feet || !head) return;
+
+    var d = dist(e);
+    if (d > 45) return;
+    var hpx = Math.abs(feet.y - head.y);
+    if (hpx < 4) return;
+    var wpx = hpx * 0.42;
+    var boxTop = Math.min(feet.y, head.y), boxLeft = feet.x - wpx/2;
+
+    var col = e.team === 0 ? "rgba(74,222,128,.95)" : "rgba(251,113,133,.95)";
+    var alpha = Math.max(.35, 1 - d/50);
+
+    if (opts.boxes){
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = col; ctx.lineWidth = 1.4;
+      ctx.strokeRect(boxLeft, boxTop, wpx, hpx);
+      ctx.restore();
+    }
+
+    if (opts.bones){
+      ctx.save();
+      ctx.globalAlpha = alpha * .9;
+      ctx.strokeStyle = col; ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      for (var i=0;i<LINKS.length;i++){
+        var A = BONES[LINKS[i][0]], B = BONES[LINKS[i][1]];
+        var pa = w2s(worldPoint(e, A[0], A[1], A[2]), b);
+        var pb = w2s(worldPoint(e, B[0], B[1], B[2]), b);
+        if (pa && pb){ ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); }
+      }
+      ctx.stroke();
+      var hc = w2s(worldPoint(e, 0, 1.72, 0), b);
+      if (hc){
+        ctx.beginPath();
+        ctx.arc(hc.x, hc.y, Math.max(1.5, hpx*0.055), 0, Math.PI*2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    if (opts.hp){
+      var bw = Math.max(2, wpx*0.11), bh = hpx*0.62;
+      var bx = boxLeft - bw - 4, by = boxTop + (hpx-bh)/2;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = "rgba(0,0,0,.55)";
+      ctx.fillRect(bx, by, bw, bh);
+      var h = bh * (e.hp/100);
+      ctx.fillStyle = e.hp > 60 ? "#4ade80" : e.hp > 30 ? "#fbbf24" : "#f87171";
+      ctx.fillRect(bx, by + (bh-h), bw, h);
+      ctx.restore();
+    }
+
+    if (opts.dist){
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = "rgba(230,237,245,.85)";
+      ctx.font = "11px ui-monospace,monospace";
+      ctx.textAlign = "center";
+      ctx.fillText(d.toFixed(0) + " м", feet.x, feet.y + 14);
+      if (e.hp <= 100 && opts.hp){
+        ctx.fillStyle = "rgba(230,237,245,.55)";
+        ctx.fillText(e.hp + " hp", feet.x, feet.y + 27);
+      }
+      ctx.restore();
+    }
+  }
+
+  function drawFov(){
+    if (!opts.fov) return;
+    var cx = W/2, cy = H/2, r = Math.min(W,H) * 0.22;
+    ctx.save();
+    ctx.strokeStyle = "rgba(34,211,238,.55)";
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([4,6]);
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI*2); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = "rgba(230,237,245,.65)";
+    ctx.beginPath();
+    ctx.moveTo(cx-7, cy); ctx.lineTo(cx+7, cy);
+    ctx.moveTo(cx, cy-7); ctx.lineTo(cx, cy+7);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawHud(){
+    ctx.save();
+    ctx.fillStyle = "rgba(139,155,173,.85)";
+    ctx.font = "11.5px ui-monospace,monospace";
+    ctx.textAlign = "left";
+    var alive = ents.filter(function(e){ return dist(e) < 45; }).length;
+    ctx.fillText("entities " + alive + " / " + ents.length, 14, 70);
+    ctx.fillText("yaw " + (cam.yaw*180/Math.PI).toFixed(1) + "°  pitch " + (cam.pitch*180/Math.PI).toFixed(1) + "°", 14, 86);
+    ctx.restore();
+  }
+
+  var last = 0;
+  function frame(t){
+    var dt = Math.min(0.05, (t - last)/1000 || 0.016);
+    last = t;
+
+    // camera slowly pans when idle
+    cam.yaw += dt * 0.05;
+
+    // entities walk
+    for (var i=0;i<ents.length;i++){
+      var e = ents[i];
+      e.phase += dt;
+      if (e.moving){
+        e.x += Math.cos(e.vyaw) * e.speed * dt;
+        e.z += Math.sin(e.vyaw) * e.speed * dt;
+        if (Math.hypot(e.x, e.z) > 28) e.vyaw += Math.PI;
+      }
+      if (Math.random() < 0.002) e.vyaw += rnd(-0.8, 0.8);
+    }
+
+    var g = ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0, "#0a0f16");
+    g.addColorStop(.55, "#070a0e");
+    g.addColorStop(1, "#05070a");
+    ctx.fillStyle = g;
+    ctx.fillRect(0,0,W,H);
+
+    var b = basis();
+    if (opts.grid) drawGrid(b);
+
+    var list = ents.slice().sort(function(a,c){ return dist(c) - dist(a); });
+    for (var j=0;j<list.length;j++) drawEnt(list[j], b);
+
+    drawFov();
+    drawHud();
+    requestAnimationFrame(frame);
+  }
+
+  // ---- input: drag to look ----
+  var drag = null;
+  function down(x,y){ drag = { x:x, y:y }; }
+  function move(x,y){
+    if (!drag) return;
+    cam.yaw   += (x - drag.x) * 0.004;
+    cam.pitch += (y - drag.y) * 0.003;
+    cam.pitch = Math.max(-0.7, Math.min(0.7, cam.pitch));
+    drag = { x:x, y:y };
+  }
+  function up(){ drag = null; }
+
+  cvs.addEventListener("mousedown", function(e){ down(e.clientX, e.clientY); });
+  window.addEventListener("mousemove", function(e){ move(e.clientX, e.clientY); });
+  window.addEventListener("mouseup", up);
+  cvs.addEventListener("touchstart", function(e){ var t=e.touches[0]; down(t.clientX, t.clientY); e.preventDefault(); }, {passive:false});
+  cvs.addEventListener("touchmove", function(e){ var t=e.touches[0]; move(t.clientX, t.clientY); e.preventDefault(); }, {passive:false});
+  cvs.addEventListener("touchend", up);
+
+  // ---- toggles ----
+  var panel = document.getElementById("panel");
+  var defs = [
+    ["boxes","Боксы"],["bones","Скелет"],["hp","HP"],["dist","Дистанция"],["fov","FOV"],["grid","Сетка"]
+  ];
+  defs.forEach(function(d, idx){
+    var el = document.createElement("div");
+    el.className = "chip" + (opts[d[0]] ? " on" : "");
+    el.textContent = d[1];
+    el.addEventListener("click", function(){
+      opts[d[0]] = !opts[d[0]];
+      el.className = "chip" + (opts[d[0]] ? " on" : "");
+    });
+    panel.appendChild(el);
+  });
+
+  resize();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
