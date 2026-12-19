@@ -153,7 +153,7 @@
 
 <footer>
   <div>Инструменты под Windows: ESP, аим, редакторы, моды, реверс. Демо до оплаты.</div>
-  <div style="margin-top:8px">Связь: <a href="https://t.me/wascra" target="_blank" rel="noopener">Telegram @wascra</a> · <a href="mailto:Sazonovaleksandr886@gmail.com">Sazonovaleksandr886@gmail.com</a></div>
+  <div style="margin-top:8px">Связь: <a href="https://t.me/wascra" target="_blank" rel="noopener">Telegram @wascra</a></div>
 </footer>
 </div>
 
@@ -192,26 +192,9 @@
     try { opened = window.open(tgUrl, "_blank"); } catch (err) {}
     if (!opened) { location.href = tgUrl; }
 
-    // резервная копия заявки на почту (если форма активирована) — молча
-    try {
-      fetch("https://formsubmit.co/ajax/Sazonovaleksandr886@gmail.com", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Accept": "application/json" },
-        body: JSON.stringify({
-          _subject: "Заявка с сайта: " + name,
-          _template: "table",
-          _captcha: "false",
-          "Имя": name, "Контакт": contact, "Задача": task, "Бюджет": budget,
-          "Источник": src || "прямой вход"
-        }),
-        keepalive: true
-      }).catch(function () {});
-    } catch (err) {}
-
     status.className = "status ok";
     status.innerHTML = 'Открыл Telegram — нажми там «Отправить», и заявка придёт мне. ' +
-      'Если не открылось: <a href="https://t.me/wascra" target="_blank" rel="noopener">@wascra</a> или ' +
-      '<a href="mailto:Sazonovaleksandr886@gmail.com">почта</a>.';
+      'Если не открылось: <a href="https://t.me/wascra" target="_blank" rel="noopener">@wascra</a>.';
     form.reset();
   });
 })();
