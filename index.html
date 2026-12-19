@@ -143,17 +143,17 @@
     <div><label for="budget">Бюджет (необязательно)</label><input id="budget" name="budget" placeholder="например, 5 000 ₽"></div>
     <input class="hidden" type="text" name="_honey" tabindex="-1" autocomplete="off">
     <div class="cta" style="margin:4px 0 0">
-      <button class="btn primary" type="submit" id="send">Отправить заявку</button>
-      <a class="btn ghost" href="demo.html">Сначала посмотреть демо</a>
+      <button class="btn primary" type="submit" id="send">Отправить в Telegram</button>
+      <a class="btn ghost" href="https://t.me/wascra" target="_blank" rel="noopener">Написать в тг напрямую</a>
     </div>
-    <p class="note">Заявка уходит на почту. Контакты не публикуются и никому не передаются.</p>
+    <p class="note">Нажмёшь «Отправить в Telegram» — откроется чат со мной с готовым текстом заявки, останется нажать «Отправить». Контакты никуда не публикуются.</p>
     <div class="status" id="status"></div>
   </form>
 </section>
 
 <footer>
   <div>Инструменты под Windows: ESP, аим, редакторы, моды, реверс. Демо до оплаты.</div>
-  <div style="margin-top:8px">Связь: <a href="mailto:Sazonovaleksandr886@gmail.com">Sazonovaleksandr886@gmail.com</a></div>
+  <div style="margin-top:8px">Связь: <a href="https://t.me/wascra" target="_blank" rel="noopener">Telegram @wascra</a> · <a href="mailto:Sazonovaleksandr886@gmail.com">Sazonovaleksandr886@gmail.com</a></div>
 </footer>
 </div>
 
@@ -170,44 +170,49 @@
     var name = form.name.value.trim();
     var contact = form.contact.value.trim();
     var task = form.task.value.trim();
+    var budget = form.budget.value.trim() || "не указан";
     if (!name || !contact || !task) {
       status.className = "status err";
       status.textContent = "Заполни имя, контакт и задачу — иначе не смогу ответить.";
       return;
     }
 
-    btn.disabled = true;
-    btn.textContent = "Отправляю…";
-    status.className = "status";
+    var src = "";
+    try { src = new URLSearchParams(location.search).get("src") || ""; } catch (err) {}
+    var text = "Заявка с сайта\n" +
+      "Имя: " + name + "\n" +
+      "Контакт: " + contact + "\n" +
+      "Задача: " + task + "\n" +
+      "Бюджет: " + budget +
+      (src ? "\nИсточник: " + src : "");
 
-    fetch("https://formsubmit.co/ajax/Sazonovaleksandr886@gmail.com", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "Accept": "application/json" },
-      body: JSON.stringify({
-        _subject: "Заявка с сайта: " + name,
-        _template: "table",
-        _captcha: "false",
-        "Имя": name,
-        "Контакт": contact,
-        "Задача": task,
-        "Бюджет": form.budget.value.trim() || "не указан",
-        "Страница": location.href
-      })
-    }).then(function (r) { return r.json(); }).then(function (d) {
-      if (d && (d.success === true || d.success === "true")) {
-        status.className = "status ok";
-        status.textContent = "Заявка отправлена. Отвечу на указанный контакт.";
-        form.reset();
-      } else {
-        throw new Error(d && d.message ? d.message : "не отправилось");
-      }
-    }).catch(function () {
-      status.className = "status err";
-      status.innerHTML = 'Не получилось отправить. Напиши напрямую: <a href="mailto:Sazonovaleksandr886@gmail.com">Sazonovaleksandr886@gmail.com</a>';
-    }).then(function () {
-      btn.disabled = false;
-      btn.textContent = "Отправить заявку";
-    });
+    // открыть чат Telegram с готовым текстом (из клика — без блокировки попапов)
+    var tgUrl = "https://t.me/wascra?text=" + encodeURIComponent(text);
+    var opened = null;
+    try { opened = window.open(tgUrl, "_blank"); } catch (err) {}
+    if (!opened) { location.href = tgUrl; }
+
+    // резервная копия заявки на почту (если форма активирована) — молча
+    try {
+      fetch("https://formsubmit.co/ajax/Sazonovaleksandr886@gmail.com", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Accept": "application/json" },
+        body: JSON.stringify({
+          _subject: "Заявка с сайта: " + name,
+          _template: "table",
+          _captcha: "false",
+          "Имя": name, "Контакт": contact, "Задача": task, "Бюджет": budget,
+          "Источник": src || "прямой вход"
+        }),
+        keepalive: true
+      }).catch(function () {});
+    } catch (err) {}
+
+    status.className = "status ok";
+    status.innerHTML = 'Открыл Telegram — нажми там «Отправить», и заявка придёт мне. ' +
+      'Если не открылось: <a href="https://t.me/wascra" target="_blank" rel="noopener">@wascra</a> или ' +
+      '<a href="mailto:Sazonovaleksandr886@gmail.com">почта</a>.';
+    form.reset();
   });
 })();
 </script>
